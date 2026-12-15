@@ -25,12 +25,20 @@ pub fn geometry(ctx: &egui::Context) -> Geometry {
     }
 }
 
-pub fn paint_backdrop(p: &Painter, t: &Theme, card: Rect, corner: f32) {
+pub fn paint_backdrop(p: &Painter, t: &Theme, card: Rect, corner: f32, sidebar: Option<f32>) {
     if corner > 0.0 {
         let shadow = Shadow { offset: [0, 4], blur: 14, spread: 0, color: alpha(Color32::BLACK, if t.dark { 0.45 } else { 0.16 }) };
         p.add(shadow.as_shape(card, corner));
+        p.rect_filled(card.shrink(1.0), corner - 1.0, t.canvas);
     }
-    p.rect_filled(card, corner, t.canvas);
+    let cr = corner as u8;
+    let Some(w) = sidebar else {
+        p.rect_filled(card, corner, t.canvas);
+        return;
+    };
+    let split = card.left() + w;
+    p.rect_filled(Rect::from_min_max(card.min, pos2(split, card.bottom())), egui::CornerRadius { nw: cr, sw: cr, ne: 0, se: 0 }, t.sidebar);
+    p.rect_filled(Rect::from_min_max(pos2(split, card.top()), card.max), egui::CornerRadius { nw: 0, sw: 0, ne: cr, se: cr }, t.canvas);
 }
 
 pub fn paint_border(p: &Painter, t: &Theme, card: Rect, corner: f32) {

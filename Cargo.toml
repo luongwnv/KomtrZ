@@ -1,7 +1,7 @@
 [package]
 build = "build.rs"
 name = "komtrz"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "A calm, monochrome system monitor for Windows"
 license = "MIT"
@@ -69,6 +69,9 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSRunningApplication", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSDictionary", "NSFileManager", "NSString", "NSURL", "NSValue", "NSArray", "NSError"] }
 plist = "1.10.5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ureq = "3"
 
 
 [profile.release]

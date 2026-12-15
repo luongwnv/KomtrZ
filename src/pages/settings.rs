@@ -157,7 +157,7 @@ fn general(ui: &mut Ui, t: &Theme, s: &mut Settings) {
                 w::toggle(ui, t, &mut s.close_to_tray);
             });
         }
-        if cfg!(windows) {
+        if !cfg!(target_os = "macos") {
             row(
                 ui,
                 t,

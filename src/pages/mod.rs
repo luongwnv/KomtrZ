@@ -220,7 +220,10 @@ pub fn top_apps(ui: &mut Ui, c: &mut Ctx, title: &str, metric: TopMetric, limit:
 pub fn temperature_panel(ui: &mut Ui, t: &crate::theme::Theme, sensors: &crate::data::SensorSnap, limit: usize) {
     use crate::data::Thermal;
     let mac = cfg!(target_os = "macos");
-    let sub = if sensors.readings.is_empty() && !mac {
+    let linux = cfg!(target_os = "linux");
+    let sub = if sensors.readings.is_empty() && linux {
+        "No readable sensors".to_string()
+    } else if sensors.readings.is_empty() && !mac {
         "Not exposed by Windows without a driver".to_string()
     } else {
         format!("Hottest {}", sensors.cpu_temp.map(|c| format!("{c:.0}°")).unwrap_or("--".into()))
@@ -243,6 +246,13 @@ pub fn temperature_panel(ui: &mut Ui, t: &crate::theme::Theme, sensors: &crate::
             if sensors.readings.is_empty() {
                 if mac {
                     w::empty_state(ui, t, crate::icons::Icon::Thermometer, "Measuring", "Reading the sensors of this Mac.");
+                } else if linux {
+                    w::text(
+                        ui,
+                        "No hwmon or thermal zone sensors are readable here. Installing lm-sensors and running sensors-detect can load the drivers.",
+                        crate::theme::body(12.0),
+                        t.ink_faint,
+                    );
                 } else {
                     w::text(
                         ui,

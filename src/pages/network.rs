@@ -158,7 +158,11 @@ fn connections(ui: &mut Ui, c: &mut Ctx, height: f32) {
         },
         |ui| {
             if f.conns.is_empty() {
-                let detail = if cfg!(windows) { "Waiting for the first reading." } else { "The live TCP table is read on Windows only." };
+                let detail = if cfg!(any(windows, target_os = "linux")) {
+                    "Waiting for the first reading."
+                } else {
+                    "The live TCP table is read on Windows only."
+                };
                 w::empty_state(ui, &t, Icon::Network, "No connections", detail);
                 return;
             }
@@ -188,7 +192,8 @@ fn connections(ui: &mut Ui, c: &mut Ctx, height: f32) {
                         _ => Tone::Neutral,
                     };
                     w::tag(&mut child, &t, cn.state, tone, Some(92.0));
-                    let name = names.get(&cn.pid).copied().unwrap_or(if cn.pid == 0 { "System Idle" } else { "-" });
+                    let name =
+                        names.get(&cn.pid).copied().unwrap_or(if cn.pid == 0 && !cfg!(target_os = "linux") { "System Idle" } else { "-" });
                     w::text(&mut child, name, theme::body(12.0), t.ink);
                     child.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         w::text(ui, &cn.remote, theme::mono(11.0), t.ink);

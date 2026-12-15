@@ -23,6 +23,24 @@ pub struct LiveSource {
     wake: std::sync::Arc<parking_lot::Mutex<Option<Vec<super::WakeRequest>>>>,
     #[cfg(target_os = "macos")]
     mac: MacReaders,
+    #[cfg(target_os = "linux")]
+    lin: LinReaders,
+}
+
+#[cfg(target_os = "linux")]
+struct LinReaders {
+    cpu: super::linhw::CpuReader,
+    sensors: super::linhw::SensorReader,
+    sensor_snap: SensorSnap,
+    disk: super::linhw::DiskIo,
+    gpu: super::linhw::GpuReader,
+    rapl: Option<super::linhw::Rapl>,
+    energy_last: Option<super::linhw::Energy>,
+    supply: Option<(Option<Battery>, bool)>,
+    mode: (String, bool),
+    names: std::collections::HashMap<String, (String, IfaceKind)>,
+    distro: Option<String>,
+    wake: std::sync::Arc<parking_lot::Mutex<Option<Vec<super::WakeRequest>>>>,
 }
 
 #[cfg(target_os = "macos")]
@@ -74,6 +92,21 @@ impl LiveSource {
                 mode: (String::new(), false),
                 energy_last: None,
             },
+            #[cfg(target_os = "linux")]
+            lin: LinReaders {
+                cpu: super::linhw::CpuReader::new(),
+                sensors: super::linhw::SensorReader::new(),
+                sensor_snap: Default::default(),
+                disk: super::linhw::DiskIo::new(),
+                gpu: super::linhw::GpuReader::new(),
+                rapl: super::linhw::Rapl::new(),
+                energy_last: None,
+                supply: None,
+                mode: (String::new(), false),
+                names: Default::default(),
+                distro: super::linhw::os_release().remove("NAME"),
+                wake: super::linhw::wake_poller(),
+            },
         }
     }
 
@@ -120,7 +153,7 @@ impl Source for LiveSource {
         #[cfg(not(any(windows, target_os = "linux")))]
         let form = FormFactor::Unknown;
         let cpus = self.sys.cpus();
-        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(unused_mut))]
         let mut m = MachineInfo {
             host: System::host_name().unwrap_or_else(|_| "This PC".into()),
             manufacturer: ok(Product::vendor_name()),
@@ -171,6 +204,25 @@ impl Source for LiveSource {
                 m.photo_source = "macOS".into();
             }
         }
+        #[cfg(target_os = "linux")]
+        {
+            use super::linhw;
+            let (manufacturer, model, family) = linhw::machine_names(&linhw::dmi());
+            (m.manufacturer, m.model, m.family) = (manufacturer, model, family);
+            if let Some(brand) = linhw::cpu_brand() {
+                m.cpu_brand = brand;
+            }
+            if m.host.is_empty() || m.host == "This PC" {
+                m.host = std::fs::read_to_string("/etc/hostname").map(|h| h.trim().to_string()).unwrap_or(m.host);
+            }
+            if let Some(pretty) = linhw::os_release().remove("PRETTY_NAME").filter(|p| !p.is_empty()) {
+                m.os = pretty;
+            }
+            m.displays = linhw::displays();
+            if m.form == FormFactor::Unknown && linhw::power_supplies().0.is_some() {
+                m.form = FormFactor::Laptop;
+            }
+        }
         if let Some((png, vendor)) = crate::features::machine_photo::cached() {
             m.photo = Some(png);
             m.photo_source = vendor;
@@ -195,7 +247,7 @@ impl Source for LiveSource {
         let (user, kernel) = self.win.cpu_split().unwrap_or((total, 0.0));
         #[cfg(not(windows))]
         let (user, kernel) = (total, 0.0);
-        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(unused_mut))]
         let mut cpu = CpuSnap {
             total,
             user,
@@ -215,6 +267,22 @@ impl Source for LiveSource {
             cpu.kinds = self.mac.cpu.kinds.clone();
             cpu.perf_cores = self.mac.cpu.perf;
             cpu.eff_cores = self.mac.cpu.eff;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(s) = self.lin.cpu.sample() {
+                cpu.total = s.total;
+                cpu.user = s.user;
+                cpu.kernel = s.system;
+                if s.per_core.len() == cpu.per_core.len() {
+                    cpu.per_core = s.per_core;
+                }
+            }
+            if self.lin.cpu.kinds.len() == cpu.per_core.len() {
+                cpu.kinds = self.lin.cpu.kinds.clone();
+                cpu.perf_cores = self.lin.cpu.perf;
+                cpu.eff_cores = self.lin.cpu.eff;
+            }
         }
 
         let total_mem = self.sys.total_memory() as f64;
@@ -266,6 +334,10 @@ impl Source for LiveSource {
         {
             sys.load_avg = super::machw::load_avg();
         }
+        #[cfg(target_os = "linux")]
+        {
+            sys.load_avg = super::linhw::load_avg();
+        }
 
         #[cfg(windows)]
         let threads = self.win.thread_counts();
@@ -306,15 +378,37 @@ impl Source for LiveSource {
         let mut read = 0.0;
         let mut written = 0.0;
         let mut volumes = vec![];
-        for d in self.disks.iter() {
+        #[cfg(target_os = "linux")]
+        let mut seen_dev = std::collections::HashSet::new();
+        #[cfg(target_os = "linux")]
+        let mut disks: Vec<&sysinfo::Disk> = self.disks.iter().collect();
+        #[cfg(target_os = "linux")]
+        disks.sort_by_key(|d| d.mount_point().as_os_str().len());
+        #[cfg(not(target_os = "linux"))]
+        let disks = self.disks.iter();
+        for d in disks {
             let u = d.usage();
             read += u.read_bytes as f64;
             written += u.written_bytes as f64;
             if d.total_space() == 0 {
                 continue;
             }
+            #[cfg(target_os = "linux")]
+            let label = {
+                let (mount, fs) = (d.mount_point().to_string_lossy(), d.file_system().to_string_lossy());
+                let dev = d.name().to_string_lossy();
+                if super::linhw::skip_volume(&fs, &mount)
+                    || !d.mount_point().is_dir()
+                    || !seen_dev.insert(if dev.starts_with("/dev/") { dev.into_owned() } else { format!("{fs}:{}", d.total_space()) })
+                {
+                    continue;
+                }
+                super::linhw::volume_label(&mount, self.lin.distro.as_deref())
+            };
+            #[cfg(not(target_os = "linux"))]
+            let label = d.name().to_string_lossy().into_owned();
             volumes.push(Volume {
-                label: d.name().to_string_lossy().into_owned(),
+                label,
                 mount: d.mount_point().to_string_lossy().into_owned(),
                 fs: d.file_system().to_string_lossy().into_owned(),
                 total: d.total_space() as f64,
@@ -328,7 +422,7 @@ impl Source for LiveSource {
             self.total_written += written;
         }
         volumes.sort_by(|a, b| a.mount.cmp(&b.mount));
-        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(unused_mut))]
         let mut disk = DiskSnap {
             volumes,
             read_rate: if tick > 0 { read / dt } else { 0.0 },
@@ -343,21 +437,38 @@ impl Source for LiveSource {
             disk.total_read = tr;
             disk.total_written = tw;
         }
+        #[cfg(target_os = "linux")]
+        if let Some((r, w, tr, tw)) = self.lin.disk.sample() {
+            disk.read_rate = r;
+            disk.write_rate = w;
+            disk.total_read = tr;
+            disk.total_written = tw;
+        }
 
         let mut net = NetSnap::default();
         #[cfg(target_os = "macos")]
         if tick.is_multiple_of(30) {
             self.mac.names = super::machw::interface_names();
         }
+        #[cfg(target_os = "linux")]
+        if tick.is_multiple_of(30) || self.nets.keys().any(|k| !self.lin.names.contains_key(&*k.to_string_lossy())) {
+            self.lin.names = super::linhw::interface_names();
+        }
         for (name, d) in &self.nets {
             let name = name.to_string_lossy().into_owned();
             if hidden_interface(&name) {
                 continue;
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             let kind = IfaceKind::from_name(&name);
             #[cfg(target_os = "macos")]
             let (name, kind) = self.mac.names.get(&name).cloned().unwrap_or_else(|| super::machw::fallback_interface(&name));
+            #[cfg(target_os = "linux")]
+            let up = super::linhw::iface_up(&name).unwrap_or(matches!(d.operational_state(), InterfaceOperationalState::Up));
+            #[cfg(not(target_os = "linux"))]
+            let up = matches!(d.operational_state(), InterfaceOperationalState::Up) || d.total_received() > 0;
+            #[cfg(target_os = "linux")]
+            let (name, kind) = self.lin.names.get(&name).cloned().unwrap_or_else(|| super::linhw::classify(&name, false, true));
             let mut ipv4 = vec![];
             let mut ipv6 = vec![];
             for ip in d.ip_networks() {
@@ -372,7 +483,7 @@ impl Source for LiveSource {
                 mac: d.mac_address().to_string(),
                 ipv4,
                 ipv6,
-                up: matches!(d.operational_state(), InterfaceOperationalState::Up) || d.total_received() > 0,
+                up,
                 link_speed: d.transmit_link_speed(),
                 rx_rate: if tick > 0 { d.received() as f64 / dt } else { 0.0 },
                 tx_rate: if tick > 0 { d.transmitted() as f64 / dt } else { 0.0 },
@@ -391,7 +502,9 @@ impl Source for LiveSource {
 
         #[cfg(windows)]
         let conns = tick.is_multiple_of(3).then(|| self.win.tcp_connections());
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        let conns = tick.is_multiple_of(3).then(super::linhw::tcp_connections);
+        #[cfg(not(any(windows, target_os = "linux")))]
         let conns = None;
 
         net.latency = self.latency.poll();
@@ -399,7 +512,9 @@ impl Source for LiveSource {
         let gpu = self.gpu.as_mut().map(|g| g.sample()).unwrap_or_default();
         #[cfg(target_os = "macos")]
         let gpu = super::machw::gpu();
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(target_os = "linux")]
+        let gpu = self.lin.gpu.sample();
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         let gpu = super::GpuSnap::default();
         #[cfg(windows)]
         let power = {
@@ -409,9 +524,11 @@ impl Source for LiveSource {
         };
         #[cfg(target_os = "macos")]
         let (power, sensors) = self.mac_power(tick);
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(target_os = "linux")]
+        let (power, sensors) = self.lin_power(tick);
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         let power = super::PowerSnap::default();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let sensors = SensorSnap::default();
 
         Sample { cpu, mem, disk, net, procs, sys, conns, gpu, power, sensors }
@@ -470,5 +587,41 @@ impl LiveSource {
             adapter_w: b.and_then(|b| b.adapter_w),
         };
         (power, m.sensor_snap.clone())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl LiveSource {
+    fn lin_power(&mut self, tick: u64) -> (PowerSnap, SensorSnap) {
+        use super::linhw;
+        let l = &mut self.lin;
+        if tick.is_multiple_of(3) || l.supply.is_none() {
+            l.supply = Some(linhw::power_supplies());
+            let gpu_temp = l.gpu.temperature().map(|c| ("GPU".to_string(), c));
+            let (readings, cpu_temp, thermal) = l.sensors.sample(gpu_temp);
+            l.sensor_snap = SensorSnap { readings, cpu_temp, thermal };
+        }
+        if tick.is_multiple_of(30) {
+            l.mode = linhw::energy_mode();
+        }
+        if let Some(e) = l.rapl.as_mut().and_then(|r| r.sample()) {
+            l.energy_last = Some(e);
+        }
+        let (battery, on_ac) = l.supply.clone().unwrap_or((None, true));
+        let e = l.energy_last.as_ref();
+        let power = PowerSnap {
+            battery,
+            on_ac,
+            saver: l.mode.1,
+            mode: l.mode.0.clone(),
+            requests: l.wake.lock().clone(),
+            cpu_w: e.map(|e| e.cpu),
+            gpu_w: e.and_then(|e| e.gpu),
+            ane_w: None,
+            dram_w: e.and_then(|e| e.dram),
+            system_in: None,
+            adapter_w: None,
+        };
+        (power, l.sensor_snap.clone())
     }
 }

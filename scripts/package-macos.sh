@@ -5,9 +5,15 @@ export PATH="$HOME/.cargo/bin:$PATH"
 VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 OUT=dist/macos
 APP="$OUT/KomtrZ.app"
-cargo build --release
 rm -rf "$APP" && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/komtrz "$APP/Contents/MacOS/KomtrZ"
+if [ "${UNIVERSAL:-0}" = 1 ]; then
+  cargo build --release --target aarch64-apple-darwin
+  cargo build --release --target x86_64-apple-darwin
+  lipo -create target/aarch64-apple-darwin/release/komtrz target/x86_64-apple-darwin/release/komtrz -output "$APP/Contents/MacOS/KomtrZ"
+else
+  cargo build --release
+  cp target/release/komtrz "$APP/Contents/MacOS/KomtrZ"
+fi
 ICONSET=$(mktemp -d)/KomtrZ.iconset
 mkdir -p "$ICONSET"
 for s in 16 32 128 256 512; do
@@ -34,4 +40,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 codesign --force --deep --sign - "$APP"
+if [ "${UNIVERSAL:-0}" = 1 ]; then
+  rm -f "$OUT/KomtrZ-$VERSION-macos-universal.zip"
+  ditto -c -k --keepParent "$APP" "$OUT/KomtrZ-$VERSION-macos-universal.zip"
+fi
 echo "$APP"

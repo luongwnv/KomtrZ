@@ -500,10 +500,12 @@ mod fs {
         fs::symlink_metadata(p).is_ok()
     }
 
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub fn is_dir(p: &Path) -> bool {
         fs::symlink_metadata(p).map(|m| m.is_dir()).unwrap_or(false)
     }
 
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub fn modified(p: &Path) -> Option<SystemTime> {
         fs::symlink_metadata(p).and_then(|m| m.modified()).ok()
     }

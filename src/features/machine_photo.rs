@@ -433,13 +433,25 @@ fn http_get(url: &str) -> Result<Vec<u8>, String> {
     net::get(url)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn http_get(url: &str) -> Result<Vec<u8>, String> {
+    if split_url(url).is_none() {
+        return Err(format!("refused URL {url}"));
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(12))).build().into();
+    let mut resp = agent.get(url).header("User-Agent", USER_AGENT).call().map_err(|e| e.to_string())?;
+    resp.body_mut().with_config().limit(16 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn http_get(_url: &str) -> Result<Vec<u8>, String> {
-    Err("network lookups only run on Windows".into())
+    Err("network lookups only run on Windows and Linux".into())
 }
 
 fn offline() -> bool {
-    !cfg!(windows) || std::env::var_os("KOMTR_SOURCE").is_some_and(|v| v == "mock") || std::env::args().any(|a| a == "--mock")
+    !cfg!(any(windows, target_os = "linux"))
+        || std::env::var_os("KOMTR_SOURCE").is_some_and(|v| v == "mock")
+        || std::env::args().any(|a| a == "--mock")
 }
 
 #[derive(Default)]

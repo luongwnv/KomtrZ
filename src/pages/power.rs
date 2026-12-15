@@ -15,12 +15,19 @@ pub fn show(ui: &mut Ui, c: &mut Ctx) {
     let f = c.f.clone();
     let p = &f.s.power;
     let tint = t.tint(Measure::Power);
-    let caption = if p.soc_w().is_some() {
+    let linux = cfg!(target_os = "linux");
+    let caption = if p.soc_w().is_some() && linux {
+        "Processor package and memory, measured by RAPL"
+    } else if p.soc_w().is_some() {
         "CPU, GPU, Neural Engine and memory, measured by the chip"
     } else if p.draw().is_some() {
         "Whole system, measured by the battery while unplugged"
+    } else if p.battery.is_some() && linux {
+        "The battery reports power draw only while unplugged"
     } else if p.battery.is_some() {
         "Windows reports power draw from the battery only while unplugged"
+    } else if linux {
+        "No battery, and the processor energy counters are readable only by root"
     } else {
         "This PC has no battery to measure power draw"
     };
@@ -107,7 +114,8 @@ fn battery_card(ui: &mut Ui, t: &Theme, b: &Battery, tint: egui::Color32) {
 }
 
 fn source_card(ui: &mut Ui, t: &Theme, on_ac: bool, mode: &str) {
-    w::card(ui, t, "Power source", Some("This PC has no battery"), true, |ui| {
+    let sub = if cfg!(target_os = "linux") { "No battery found" } else { "This PC has no battery" };
+    w::card(ui, t, "Power source", Some(sub), true, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
             let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
@@ -128,7 +136,9 @@ fn wake_card(ui: &mut Ui, c: &mut Ctx) {
     let t = c.t;
     let f = c.f.clone();
     let reqs = f.s.power.requests.as_ref();
+    let linux = cfg!(target_os = "linux");
     let sub = match reqs {
+        None if linux => "systemd-inhibit is not available.".to_string(),
         None => "Reading these needs administrator rights.".to_string(),
         Some(r) if r.is_empty() => "Nothing keeps the PC from sleeping.".to_string(),
         Some(r) => {
@@ -140,7 +150,11 @@ fn wake_card(ui: &mut Ui, c: &mut Ctx) {
     };
     w::card(ui, &t, "Keeping awake", Some(&sub), true, |ui| {
         let Some(reqs) = reqs else {
-            w::empty_state(ui, &t, Icon::Power, "Run KomtrZ as administrator", "Windows only lists power requests to administrators.");
+            if linux {
+                w::empty_state(ui, &t, Icon::Power, "No inhibitor list", "KomtrZ lists sleep inhibitors with systemd-inhibit.");
+            } else {
+                w::empty_state(ui, &t, Icon::Power, "Run KomtrZ as administrator", "Windows only lists power requests to administrators.");
+            }
             return;
         };
         ui.spacing_mut().item_spacing.y = 2.0;

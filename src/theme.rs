@@ -202,30 +202,41 @@ fn variable(bytes: &'static [u8], weight: f32, opsz: f32) -> FontData {
 const UI_FONTS: &[&str] = &[r"C:\Windows\Fonts\SegUIVar.ttf"];
 #[cfg(target_os = "macos")]
 const UI_FONTS: &[&str] = &["/System/Library/Fonts/SFNS.ttf"];
-#[cfg(not(any(windows, target_os = "macos")))]
-const UI_FONTS: &[&str] = &[];
 
 #[cfg(windows)]
-const STATIC_FONTS: [&str; 3] = [r"C:\Windows\Fonts\segoeuil.ttf", r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\seguisb.ttf"];
+const STATIC_FONTS: &[[&str; 3]] = &[[r"C:\Windows\Fonts\segoeuil.ttf", r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\seguisb.ttf"]];
+#[cfg(target_os = "macos")]
+const STATIC_FONTS: &[[&str; 3]] = &[];
+#[cfg(not(any(windows, target_os = "macos")))]
+const STATIC_FONTS: &[[&str; 3]] = &[];
 
 #[cfg(windows)]
 const MONO_FONTS: &[&str] = &[r"C:\Windows\Fonts\CascadiaMono.ttf", r"C:\Windows\Fonts\consola.ttf"];
 #[cfg(target_os = "macos")]
 const MONO_FONTS: &[&str] = &["/System/Library/Fonts/SFNSMono.ttf", "/System/Library/Fonts/Menlo.ttc"];
 #[cfg(not(any(windows, target_os = "macos")))]
-const MONO_FONTS: &[&str] = &[];
+const MONO_FONTS: &[&str] = &[
+    "/usr/share/fonts/truetype/ubuntu/UbuntuMono[wght].ttf",
+    "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+];
 
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let fallback_prop = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let fallback_mono = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
 
-    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut statics: [Vec<String>; 4] = Default::default();
+    #[cfg(target_os = "linux")]
+    let ui_font: Option<&'static [u8]> = Some(include_bytes!("../assets/fonts/InterVariable.ttf"));
+    #[cfg(not(target_os = "linux"))]
     let ui_font: Option<&'static [u8]> = read(UI_FONTS).map(|(_, b)| &*Box::leak(b.into_boxed_slice()));
-    if ui_font.is_none() {
-        #[cfg(windows)]
-        for (i, path) in STATIC_FONTS.iter().enumerate() {
+    let set = STATIC_FONTS.iter().find(|s| std::path::Path::new(s[1]).exists());
+    if ui_font.is_none()
+        && let Some(set) = set
+    {
+        for (i, path) in set.iter().enumerate() {
             if let Ok(b) = std::fs::read(path) {
                 let key = format!("ui-static-{i}");
                 fonts.font_data.insert(key.clone(), Arc::new(FontData::from_owned(b)));

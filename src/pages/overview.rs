@@ -158,6 +158,8 @@ fn tiles(ui: &mut Ui, c: &mut Ctx) {
                                 &match power.ane_w {
                                     Some(a) if a > 0.05 => format!("Neural Engine {a:.1} W"),
                                     Some(_) => "Neural Engine idle".into(),
+                                    None if cfg!(target_os = "linux") && gpu.available => gpu.name.clone(),
+                                    None if cfg!(target_os = "linux") => "No GPU reported".into(),
                                     None if gpu.video_decode > 0.005 => format!("Video engine {}", fmt::percent(gpu.video_decode)),
                                     None => "Video engine idle".into(),
                                 },

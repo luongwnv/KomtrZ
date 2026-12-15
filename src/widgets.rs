@@ -961,97 +961,141 @@ pub fn axis_row(ui: &mut Ui, t: &Theme, axis: &[String]) {
 
 // ---------- machine illustration ----------
 
-pub fn machine_art(painter: &egui::Painter, t: &Theme, rect: Rect, form: FormFactor) {
-    let stroke = Stroke::new((rect.height() / 40.0).clamp(1.2, 2.4), t.ink_soft);
-    let body = t.raised;
-    let screen_fill = if t.dark { theme::hex(0x0E0E10) } else { theme::hex(0x1E1E22) };
-    let screen = |r: Rect| {
-        painter.rect_filled(r, CornerRadius::same(3), screen_fill);
-        let n = 6;
-        let bw = r.width() * 0.05;
-        let gap = r.width() * 0.035;
-        let total = n as f32 * bw + (n - 1) as f32 * gap;
-        let mut x = r.center().x - total / 2.0;
-        for (i, h) in [0.55, 0.8, 0.45, 0.7, 0.9, 0.5].iter().enumerate() {
-            let bh = r.height() * 0.5 * h;
-            let c = if i == 4 { t.accent } else { alpha(Color32::WHITE, 0.75) };
-            painter.rect_filled(Rect::from_min_size(pos2(x, r.center().y + r.height() * 0.22 - bh), vec2(bw, bh)), bw / 2.0, c);
-            x += bw + gap;
+fn quad(painter: &egui::Painter, pts: [Pos2; 4], cols: [Color32; 4]) {
+    let mut m = egui::epaint::Mesh::default();
+    for (p, c) in pts.iter().zip(cols) {
+        m.colored_vertex(*p, c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    painter.add(Shape::mesh(m));
+}
+
+fn grad_rect(painter: &egui::Painter, r: Rect, cols: [Color32; 4]) {
+    quad(painter, [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()], cols);
+}
+
+fn wallpaper(painter: &egui::Painter, t: &Theme, r: Rect) {
+    let p = painter.with_clip_rect(r.intersect(painter.clip_rect()));
+    grad_rect(&p, r, [theme::hex(0x1F2A5C), theme::hex(0x6B3FA0), theme::hex(0xE66AA6), t.accent]);
+    let wave = |y0: f32, amp: f32, col: Color32| {
+        let n = 40u32;
+        let mut m = egui::epaint::Mesh::default();
+        for i in 0..=n {
+            let x = r.left() + r.width() * i as f32 / n as f32;
+            let k = i as f32 / n as f32 * std::f32::consts::PI * 1.6;
+            m.colored_vertex(pos2(x, r.top() + r.height() * (y0 + amp * k.sin())), col);
+            m.colored_vertex(pos2(x, r.bottom()), col);
         }
+        for i in 0..n {
+            let a = i * 2;
+            m.add_triangle(a, a + 1, a + 2);
+            m.add_triangle(a + 1, a + 3, a + 2);
+        }
+        p.add(Shape::mesh(m));
     };
+    wave(0.55, 0.12, alpha(Color32::WHITE, 0.10));
+    wave(0.72, -0.10, alpha(theme::hex(0x0B0B0D), 0.18));
+    quad(
+        &p,
+        [r.left_top(), pos2(r.left() + r.width() * 0.45, r.top()), pos2(r.left() + r.width() * 0.15, r.bottom()), r.left_bottom()],
+        [alpha(Color32::WHITE, 0.10), Color32::TRANSPARENT, Color32::TRANSPARENT, alpha(Color32::WHITE, 0.04)],
+    );
+}
+
+fn ground_shadow(painter: &egui::Painter, center: Pos2, w: f32, h: f32, dark: bool) {
+    for k in 0..6 {
+        let f = 1.0 - k as f32 / 6.0;
+        let a = if dark { 0.10 } else { 0.05 };
+        painter.add(egui::epaint::EllipseShape::filled(center, vec2(w * (0.6 + 0.4 * f), h * (0.6 + 0.4 * f)), alpha(Color32::BLACK, a)));
+    }
+}
+
+pub fn machine_art(painter: &egui::Painter, t: &Theme, rect: Rect, form: FormFactor) {
+    let alu_hi = if t.dark { theme::hex(0x8E9096) } else { theme::hex(0xE4E5E9) };
+    let alu_lo = if t.dark { theme::hex(0x55575C) } else { theme::hex(0xB4B6BC) };
+    let edge = if t.dark { theme::hex(0x2A2B2F) } else { theme::hex(0x9A9CA2) };
+    let bezel = theme::hex(0x111113);
     let c = rect.center();
     let s = rect.height().min(rect.width() / 1.3);
+    let display = |r: Rect, radius: f32, inset: f32| {
+        painter.rect_filled(r, radius, bezel);
+        painter.rect_stroke(r, radius, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+        wallpaper(painter, t, r.shrink(inset));
+    };
+    let monitor = |r: Rect| {
+        display(r, s * 0.025, s * 0.018);
+        let neck = Rect::from_min_max(pos2(r.center().x - s * 0.05, r.bottom()), pos2(r.center().x + s * 0.05, r.bottom() + s * 0.15));
+        grad_rect(painter, neck, [alu_hi, alu_lo, alu_lo, alu_hi]);
+        let foot = Rect::from_center_size(pos2(r.center().x, neck.bottom() + s * 0.012), vec2(s * 0.34, s * 0.025));
+        ground_shadow(painter, pos2(foot.center().x, foot.bottom() + s * 0.01), s * 0.24, s * 0.025, t.dark);
+        painter.rect_filled(foot, s * 0.012, alu_lo);
+        painter.rect_filled(Rect::from_min_size(foot.min, vec2(foot.width(), foot.height() * 0.45)), s * 0.012, alu_hi);
+    };
     match form {
         FormFactor::Laptop | FormFactor::Convertible | FormFactor::Unknown => {
             let lid = Rect::from_center_size(pos2(c.x, c.y - s * 0.08), vec2(s * 1.0, s * 0.64));
-            painter.rect_filled(lid, CornerRadius::same(6), body);
-            painter.rect_stroke(lid, CornerRadius::same(6), stroke, egui::StrokeKind::Inside);
-            screen(lid.shrink(s * 0.045));
-            let base_top = lid.bottom() + s * 0.01;
-            let pts = vec![
-                pos2(lid.left() - s * 0.08, base_top),
-                pos2(lid.right() + s * 0.08, base_top),
-                pos2(lid.right() + s * 0.02, base_top + s * 0.07),
-                pos2(lid.left() - s * 0.02, base_top + s * 0.07),
-            ];
-            painter.add(Shape::convex_polygon(pts, body, stroke));
-            painter.line_segment(
-                [pos2(c.x - s * 0.08, base_top + 1.0), pos2(c.x + s * 0.08, base_top + 1.0)],
-                Stroke::new(stroke.width, t.ink_faint),
+            display(lid, s * 0.03, s * 0.03);
+            let top = lid.bottom();
+            let (l, r) = (lid.left() - s * 0.1, lid.right() + s * 0.1);
+            ground_shadow(painter, pos2(c.x, top + s * 0.06), s * 0.62, s * 0.035, t.dark);
+            quad(
+                painter,
+                [pos2(lid.left() - s * 0.02, top), pos2(lid.right() + s * 0.02, top), pos2(r, top + s * 0.035), pos2(l, top + s * 0.035)],
+                [alu_hi, alu_hi, alu_lo, alu_lo],
             );
+            let lip = Rect::from_min_max(pos2(l, top + s * 0.035), pos2(r, top + s * 0.05));
+            painter.rect_filled(lip, CornerRadius { nw: 0, ne: 0, sw: (s * 0.02) as u8, se: (s * 0.02) as u8 }, alu_lo);
+            let notch = Rect::from_center_size(pos2(c.x, top + s * 0.008), vec2(s * 0.16, s * 0.012));
+            painter.rect_filled(notch, s * 0.006, alpha(edge, 0.6));
         }
         FormFactor::Desktop | FormFactor::AllInOne => {
             let mon = Rect::from_center_size(pos2(c.x, c.y - s * 0.12), vec2(s * 1.05, s * 0.66));
-            painter.rect_filled(mon, CornerRadius::same(6), body);
-            painter.rect_stroke(mon, CornerRadius::same(6), stroke, egui::StrokeKind::Inside);
-            let chin = if form == FormFactor::AllInOne { s * 0.08 } else { s * 0.035 };
-            screen(Rect::from_min_max(mon.min + vec2(s * 0.035, s * 0.035), mon.max - vec2(s * 0.035, chin)));
-            let neck = Rect::from_min_size(pos2(c.x - s * 0.06, mon.bottom()), vec2(s * 0.12, s * 0.16));
-            painter.rect_filled(neck, 0.0, body);
-            painter.rect_stroke(neck, 0.0, stroke, egui::StrokeKind::Inside);
-            let foot = Rect::from_center_size(pos2(c.x, neck.bottom() + s * 0.02), vec2(s * 0.42, s * 0.04));
-            painter.rect_filled(foot, CornerRadius::same(4), body);
-            painter.rect_stroke(foot, CornerRadius::same(4), stroke, egui::StrokeKind::Inside);
+            if form == FormFactor::AllInOne {
+                let chin = Rect::from_min_max(pos2(mon.left(), mon.bottom() - s * 0.08), mon.max);
+                display(Rect::from_min_max(mon.min, pos2(mon.right(), chin.top() + s * 0.02)), s * 0.025, s * 0.018);
+                grad_rect(painter, chin, [alu_hi, alu_hi, alu_lo, alu_lo]);
+                let neck = Rect::from_min_max(pos2(c.x - s * 0.07, mon.bottom()), pos2(c.x + s * 0.07, mon.bottom() + s * 0.12));
+                grad_rect(painter, neck, [alu_hi, alu_lo, alu_lo, alu_hi]);
+                let foot = Rect::from_center_size(pos2(c.x, neck.bottom() + s * 0.01), vec2(s * 0.36, s * 0.022));
+                ground_shadow(painter, pos2(c.x, foot.bottom() + s * 0.01), s * 0.26, s * 0.025, t.dark);
+                painter.rect_filled(foot, s * 0.01, alu_lo);
+            } else {
+                monitor(mon);
+            }
         }
         FormFactor::Tower | FormFactor::Server => {
-            let mon = Rect::from_center_size(pos2(c.x - s * 0.18, c.y - s * 0.1), vec2(s * 0.78, s * 0.52));
-            painter.rect_filled(mon, CornerRadius::same(5), body);
-            painter.rect_stroke(mon, CornerRadius::same(5), stroke, egui::StrokeKind::Inside);
-            screen(mon.shrink(s * 0.03));
-            let stand = Rect::from_center_size(pos2(mon.center().x, mon.bottom() + s * 0.09), vec2(s * 0.26, s * 0.035));
-            painter.line_segment(
-                [pos2(mon.center().x, mon.bottom()), pos2(mon.center().x, stand.top())],
-                Stroke::new(stroke.width * 2.0, t.ink_soft),
+            let mon = Rect::from_center_size(pos2(c.x - s * 0.16, c.y - s * 0.1), vec2(s * 0.82, s * 0.52));
+            monitor(mon);
+            let tower = Rect::from_min_size(pos2(mon.right() + s * 0.07, c.y - s * 0.42), vec2(s * 0.3, s * 0.8));
+            ground_shadow(painter, pos2(tower.center().x, tower.bottom() + s * 0.01), s * 0.2, s * 0.025, t.dark);
+            painter.rect_filled(tower, s * 0.025, theme::hex(0x1B1C1F));
+            let glass = tower.shrink2(vec2(s * 0.02, s * 0.03));
+            grad_rect(painter, glass, [theme::hex(0x2A2C31), theme::hex(0x202226), theme::hex(0x15161A), theme::hex(0x1B1C20)]);
+            painter.rect_filled(
+                Rect::from_min_size(pos2(glass.left(), glass.top()), vec2(s * 0.008, glass.height())),
+                0.0,
+                alpha(t.accent, 0.9),
             );
-            painter.rect_filled(stand, CornerRadius::same(3), body);
-            painter.rect_stroke(stand, CornerRadius::same(3), stroke, egui::StrokeKind::Inside);
-            let tower = Rect::from_min_size(pos2(mon.right() + s * 0.08, c.y - s * 0.4), vec2(s * 0.3, s * 0.78));
-            painter.rect_filled(tower, CornerRadius::same(5), body);
-            painter.rect_stroke(tower, CornerRadius::same(5), stroke, egui::StrokeKind::Inside);
             for k in 0..3 {
-                let y = tower.top() + s * (0.1 + k as f32 * 0.06);
-                painter.line_segment(
-                    [pos2(tower.left() + s * 0.05, y), pos2(tower.right() - s * 0.05, y)],
-                    Stroke::new(stroke.width, t.ink_faint),
-                );
+                let fc = pos2(glass.center().x + s * 0.01, glass.top() + glass.height() * (0.22 + k as f32 * 0.27));
+                painter.circle_stroke(fc, s * 0.06, Stroke::new(s * 0.008, alpha(t.accent, 0.55)));
+                painter.circle_filled(fc, s * 0.015, alpha(Color32::WHITE, 0.15));
             }
-            painter.circle_filled(pos2(tower.center().x, tower.bottom() - s * 0.1), s * 0.025, t.accent);
         }
         FormFactor::Mini => {
-            let mon = Rect::from_center_size(pos2(c.x, c.y - s * 0.16), vec2(s * 0.92, s * 0.56));
-            painter.rect_filled(mon, CornerRadius::same(5), body);
-            painter.rect_stroke(mon, CornerRadius::same(5), stroke, egui::StrokeKind::Inside);
-            screen(mon.shrink(s * 0.03));
-            let boxr = Rect::from_center_size(pos2(c.x, mon.bottom() + s * 0.2), vec2(s * 0.46, s * 0.14));
-            painter.rect_filled(boxr, CornerRadius::same(6), body);
-            painter.rect_stroke(boxr, CornerRadius::same(6), stroke, egui::StrokeKind::Inside);
-            painter.circle_filled(pos2(boxr.left() + s * 0.06, boxr.center().y), s * 0.018, t.accent);
+            let mon = Rect::from_center_size(pos2(c.x, c.y - s * 0.18), vec2(s * 0.92, s * 0.54));
+            monitor(mon);
+            let boxr = Rect::from_center_size(pos2(c.x + s * 0.32, mon.bottom() + s * 0.16), vec2(s * 0.3, s * 0.09));
+            ground_shadow(painter, pos2(boxr.center().x, boxr.bottom() + s * 0.01), s * 0.18, s * 0.02, t.dark);
+            painter.rect_filled(boxr, s * 0.02, alu_lo);
+            painter.rect_filled(Rect::from_min_size(boxr.min, vec2(boxr.width(), boxr.height() * 0.4)), s * 0.02, alu_hi);
+            painter.circle_filled(pos2(boxr.left() + s * 0.04, boxr.bottom() - s * 0.03), s * 0.008, alpha(Color32::WHITE, 0.9));
         }
         FormFactor::Tablet => {
             let tab = Rect::from_center_size(c, vec2(s * 1.0, s * 0.72));
-            painter.rect_filled(tab, CornerRadius::same(10), body);
-            painter.rect_stroke(tab, CornerRadius::same(10), stroke, egui::StrokeKind::Inside);
-            screen(tab.shrink(s * 0.05));
+            ground_shadow(painter, pos2(c.x, tab.bottom() + s * 0.03), s * 0.55, s * 0.03, t.dark);
+            display(tab, s * 0.06, s * 0.04);
         }
     }
 }

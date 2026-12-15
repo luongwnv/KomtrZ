@@ -454,14 +454,11 @@ impl eframe::App for KomtrApp {
         let geo = chrome::geometry(&ctx);
         let win = ui.max_rect();
         let card = win.shrink(geo.margin);
-        chrome::paint_backdrop(ui.painter(), &t, card, geo.corner);
         let show_sidebar = self.settings.sidebar;
+        chrome::paint_backdrop(ui.painter(), &t, card, geo.corner, show_sidebar.then_some(SIDEBAR_W));
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(card).layout(Layout::top_down(Align::Min)));
         inner.set_clip_rect(card);
         if show_sidebar {
-            let side = Rect::from_min_size(card.min, vec2(SIDEBAR_W, card.height()));
-            let cr = geo.corner as u8;
-            inner.painter().rect_filled(side, egui::CornerRadius { nw: cr, sw: cr, ne: 0, se: 0 }, t.sidebar);
             egui::Panel::left("sidebar")
                 .exact_size(SIDEBAR_W)
                 .resizable(false)
